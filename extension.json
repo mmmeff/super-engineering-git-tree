@@ -1,0 +1,9 @@
+{
+  "id": "git-tree",
+  "name": "Git Tree",
+  "description": "Interactive commit graph, branch rails, and commit inspector",
+  "icon": "git-branch",
+  "opens": "sidebar",
+  "html": "index.html",
+  "permissions": ["app.read", "app.ui", "exec", "clipboard", "storage"]
+}

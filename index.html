@@ -1,0 +1,184 @@
+<!doctype html>
+<!--
+  Git Tree: an interactive commit graph, branch rail visualization, and commit
+  inspector launched from the right sidebar (and expandable into a full tab).
+
+  Uses `exec` ("git") because super.engineering's Local API does not expose
+  commit DAG history (`git log`) or per-commit diffs (`git show`). All git
+  reads are debounced and single-flight, with zero polling timers.
+-->
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Git Tree</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-left">
+      <button id="branch-btn" class="branch-btn" title="Jump to branch or tag">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="4.5" cy="3.5" r="1.75"/>
+          <circle cx="4.5" cy="12.5" r="1.75"/>
+          <circle cx="11.5" cy="6" r="1.75"/>
+          <path d="M4.5 5.25V10.75M11.5 7.75C11.5 10 9.5 10.75 4.5 10.75"/>
+        </svg>
+        <span id="branch-name" class="branch-name">HEAD</span>
+      </button>
+      <span id="ab-counts" class="ab-counts tabular" hidden></span>
+      <button id="wip-chip" class="wip-chip tabular" hidden title="Inspect uncommitted changes"></button>
+    </div>
+
+    <div class="toolbar-right">
+      <div class="scope-seg" role="tablist" aria-label="Branch scope">
+        <button data-scope="all" class="active" title="All branches, remotes, and tags">All</button>
+        <button data-scope="local" title="Local branches and tags">Local</button>
+        <button data-scope="head" title="Current branch history only">HEAD</button>
+      </div>
+      <select id="scope-select" class="scope-select" aria-label="Branch scope">
+        <option value="all">All refs</option>
+        <option value="local">Local</option>
+        <option value="head">HEAD</option>
+      </select>
+
+      <button id="btn-head" class="icon-btn" title="Jump to HEAD (g)" aria-label="Jump to HEAD">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="8" r="5"/>
+          <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/>
+          <path d="M8 1.5V3M8 13V14.5M1.5 8H3M13 8H14.5"/>
+        </svg>
+      </button>
+
+      <button id="btn-fetch" class="icon-btn" title="Fetch remotes (git fetch --prune)" aria-label="Fetch remotes">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 2.5V10.5M4.75 7.5L8 10.75L11.25 7.5M2.5 13H13.5"/>
+        </svg>
+      </button>
+
+      <button id="btn-refresh" class="icon-btn" title="Refresh graph" aria-label="Refresh graph">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.75V5.75H10.5"/>
+        </svg>
+      </button>
+
+      <button id="btn-toggle-inspector" class="icon-btn" title="Toggle commit inspector" aria-label="Toggle commit inspector">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.8"/>
+          <path d="M10 2.5V13.5"/>
+        </svg>
+      </button>
+
+      <button id="btn-open-tab" class="icon-btn" title="Open full Git Tree tab" aria-label="Open as tab" hidden>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9.5 2.5H13.5V6.5M6.5 13.5H2.5V9.5M13.5 2.5L9 7M2.5 13.5L7 9"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="search-bar">
+    <div class="search-box">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="7" cy="7" r="4.5"/>
+        <path d="M10.5 10.5L13.75 13.75"/>
+      </svg>
+      <input id="search-input" type="text" placeholder="Find commits (message, author, SHA, branch)..." spellcheck="false" autocomplete="off">
+      <div id="search-meta" class="search-meta" hidden>
+        <span id="match-count" class="match-count tabular"></span>
+        <button id="btn-prev-match" class="icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10L8 6L12 10"/></svg>
+        </button>
+        <button id="btn-next-match" class="icon-btn" title="Next match (Enter)" aria-label="Next match">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6L8 10L12 6"/></svg>
+        </button>
+        <button id="btn-filter-mode" class="pill-toggle" title="Show only matching commits">Filter</button>
+        <button id="btn-clear-search" class="icon-btn" title="Clear search (Esc)" aria-label="Clear search">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <section id="graph-pane" class="graph-pane">
+      <div id="table-head" class="table-head">
+        <div class="th th-refs">Branch / Tag<span class="col-resizer" data-col="refs"></span></div>
+        <div class="th th-graph">Graph<span class="col-resizer" data-col="graph"></span></div>
+        <div class="th th-msg">Commit message</div>
+        <div class="th th-date">Date</div>
+        <div class="th th-sha">SHA</div>
+      </div>
+
+      <div id="graph-scroll" class="graph-scroll" tabindex="0">
+        <div id="graph-spacer" class="graph-spacer">
+          <div id="graph-window" class="graph-window"></div>
+        </div>
+        <div id="load-more-row" class="load-more-row" hidden>
+          <button id="btn-load-more" class="load-more-btn">Load 300 more commits</button>
+        </div>
+      </div>
+
+      <div id="empty-state" class="empty-state" hidden>
+        <span class="empty-disc">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="4.5" cy="3.5" r="1.75"/>
+            <circle cx="4.5" cy="12.5" r="1.75"/>
+            <circle cx="11.5" cy="6" r="1.75"/>
+            <path d="M4.5 5.25V10.75M11.5 7.75C11.5 10 9.5 10.75 4.5 10.75"/>
+          </svg>
+        </span>
+        <span id="empty-title" class="empty-title"></span>
+        <span id="empty-hint" class="empty-hint"></span>
+      </div>
+    </section>
+
+    <div id="inspector-resizer" class="inspector-resizer" hidden></div>
+
+    <aside id="inspector" class="inspector" hidden>
+      <div class="inspector-header">
+        <button id="btn-back" class="back-btn" aria-label="Back to graph">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8L10 12.5"/></svg>
+          <span>Graph</span>
+        </button>
+        <div class="inspector-title">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+            <circle cx="8" cy="8" r="2.75"/>
+            <path d="M2 8H5.25M10.75 8H14"/>
+          </svg>
+          <span id="inspector-kind">Commit</span>
+          <span id="inspector-sha-pill" class="sha-badge mono"></span>
+        </div>
+        <button id="btn-reveal-commit" class="icon-btn" title="Scroll to commit in graph" aria-label="Reveal in graph">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="4.5"/>
+            <circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+        <button id="btn-copy-sha-top" class="icon-btn" title="Copy full SHA" aria-label="Copy SHA">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.4"/>
+            <path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5"/>
+          </svg>
+        </button>
+        <button id="btn-close-inspector" class="icon-btn" title="Close inspector (Esc)" aria-label="Close inspector">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4L12 12M12 4L4 12"/></svg>
+        </button>
+      </div>
+      <div id="inspector-body" class="inspector-body"></div>
+    </aside>
+  </main>
+
+  <div id="branch-popover" class="popover" hidden>
+    <div class="popover-search">
+      <input id="branch-filter" type="text" placeholder="Filter branches & tags..." spellcheck="false" autocomplete="off">
+    </div>
+    <div id="branch-list" class="popover-list"></div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="graph.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
